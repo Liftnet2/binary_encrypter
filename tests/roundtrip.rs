@@ -209,7 +209,7 @@ fn empty_plaintext_roundtrip() {
     let (priv_key, pub_key) = generate_keypair();
     let artifact = encrypt_bytes(b"", &pub_key);
     let recovered = decrypt_bytes(&artifact, &priv_key).expect("empty decrypt failed");
-    assert!(recovered.is_empty());
+    assert_eq!(recovered.len(), 0);
 }
 
 // ---------------------------------------------------------------------------
