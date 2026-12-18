@@ -4,6 +4,11 @@ pub const FORMAT_MAGIC: [u8; 4] = *b"LNEC";
 /// Current wire-format version.
 pub const FORMAT_VERSION: u8 = 0x01;
 
+/// Plausible sizes of the RSA-OAEP-wrapped AES key: RSA-1024 (128 bytes) to
+/// RSA-8192 (1024 bytes). The length comes from an unauthenticated header, so
+/// it is bounded before anything is allocated.
+pub const WRAPPED_KEY_LEN: std::ops::RangeInclusive<usize> = 128..=1024;
+
 /// Threshold below which the entire file is read into memory in one shot.
 ///
 /// Files above this size are also read fully before encryption because
@@ -143,6 +148,13 @@ pub fn decrypt_from_reader<R: Read>(
         .context("Failed to read key length")?;
     let key_len =
         usize::try_from(u32::from_be_bytes(len_bytes)).context("Key length overflows usize")?;
+    if !WRAPPED_KEY_LEN.contains(&key_len) {
+        bail!(
+            "Wrapped key length {key_len} is outside {}..={}; refusing to allocate for a corrupt or hostile header",
+            WRAPPED_KEY_LEN.start(),
+            WRAPPED_KEY_LEN.end()
+        );
+    }
 
     // Read encrypted AES key.
     let mut enc_aes_key = vec![0u8; key_len];
