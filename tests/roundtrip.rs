@@ -1,5 +1,7 @@
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
-use binary_encrypter::{FORMAT_MAGIC, FORMAT_VERSION, decrypt_from_reader, encrypt_to_writer};
+use binary_encrypter::{
+    FORMAT_MAGIC, FORMAT_VERSION, WRAPPED_KEY_LEN, decrypt_from_reader, encrypt_to_writer,
+};
 use rand::RngCore as _;
 use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
 use sha2::Sha512;
@@ -288,4 +290,43 @@ fn file_roundtrip_via_tempfile() {
     let recovered = decrypt_bytes(&artifact, &priv_key).expect("decrypt from file failed");
 
     assert_eq!(recovered, plaintext);
+}
+
+/// A header claiming the given wrapped-key length and nothing after it.
+fn header_with_key_len(key_len: u32) -> Vec<u8> {
+    let mut bytes = FORMAT_MAGIC.to_vec();
+    bytes.push(FORMAT_VERSION);
+    bytes.extend_from_slice(&key_len.to_be_bytes());
+    bytes
+}
+
+/// `0xFFFF_FFFF` must be refused before the 4 GiB allocation it asks for: an
+/// allocation that size would abort the test process instead of returning.
+#[test]
+fn hostile_key_length_is_rejected_without_allocating() {
+    let (priv_key, _) = generate_keypair();
+    let err = decrypt_bytes(&header_with_key_len(u32::MAX), &priv_key).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("Wrapped key length 4294967295"),
+        "{err:#}"
+    );
+}
+
+#[test]
+fn zero_key_length_is_rejected() {
+    let (priv_key, _) = generate_keypair();
+    let err = decrypt_bytes(&header_with_key_len(0), &priv_key).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("Wrapped key length 0"),
+        "{err:#}"
+    );
+}
+
+/// The bounds are the RSA-1024 and RSA-8192 ciphertext sizes; a 3072-bit
+/// production key wraps to 384 bytes, inside them.
+#[test]
+fn wrapped_key_len_spans_supported_rsa_sizes() {
+    assert_eq!(*WRAPPED_KEY_LEN.start(), 1024 / 8);
+    assert_eq!(*WRAPPED_KEY_LEN.end(), 8192 / 8);
+    assert!(WRAPPED_KEY_LEN.contains(&(3072 / 8)));
 }
